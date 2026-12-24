@@ -1,0 +1,112 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Кошелёк">
+<link rel="apple-touch-icon" id="ic"><title>Кошелёк</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2ef;--card:#fff;--ink:#14261f;--mut:#61736b;--acc:#0f6b52;--on:#fff;--neg:#b23a48;--line:#d5ded9}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1714;--card:#19241f;--ink:#e7f0eb;--mut:#93a79d;--acc:#4fc3a0;--on:#06231a;--neg:#ff8792;--line:#2b3a33}}
+*{box-sizing:border-box;margin:0;font:inherit;color:inherit}
+body{background:var(--bg);color:var(--ink);font:16px -apple-system,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 90px);max-width:520px;margin:auto;font-variant-numeric:tabular-nums}
+button,input,select{border:0;background:var(--card);border-radius:12px;padding:10px 12px;min-width:0}
+button{cursor:pointer}.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:40px;font-weight:750;margin:2px 0}h2{font-size:17px;margin:22px 0 8px}
+.mut{color:var(--mut);font-size:14px}.in{color:var(--acc)}.out{color:var(--neg)}
+#cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+#cal button{padding:6px 0;height:48px;border-radius:10px;font-size:15px}
+#cal small{display:block;font-size:10px;color:var(--neg);overflow:hidden}
+#cal .sel{outline:2px solid var(--acc)}#cal .today{font-weight:800;color:var(--acc)}
+.item{width:100%;text-align:left;margin-bottom:6px}
+.bar{height:8px;border-radius:4px;background:var(--line);margin:5px 0 12px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.primary,.on{background:var(--acc);color:var(--on);font-weight:650}
+#add{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 14px);width:min(492px,calc(100% - 28px));padding:16px}
+dialog{border:0;border-radius:22px 22px 0 0;background:var(--bg);color:var(--ink);width:100%;max-width:520px;margin:auto auto 0;padding:16px 14px calc(env(safe-area-inset-bottom) + 16px);max-height:92%}
+dialog::backdrop{background:#0008}
+form{display:grid;gap:10px}#sum{font-size:34px;text-align:center;width:100%}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+</style></head><body>
+<div class="row"><button id="prev" aria-label="Прошлый месяц">‹</button><b id="title"></b><button id="next" aria-label="Следующий месяц">›</button></div>
+<p class="mut" style="margin-top:16px">Остаток на конец месяца</p><h1 id="bal"></h1>
+<div class="row"><span class="in" id="inc"></span><span class="out" id="exp"></span></div>
+<h2>Дни</h2><div id="cal"></div>
+<h2 id="dayT"></h2><div id="list"></div>
+<h2>На что уходят деньги</h2><div id="cats"></div>
+<h2>Резервная копия</h2><p class="mut" id="bk"></p>
+<div class="row" style="justify-content:start;margin-top:8px"><button id="save">Сохранить копию</button><button id="load">Восстановить</button><input type="file" id="file" accept=".json" hidden></div>
+<button id="add" class="primary">＋ Добавить запись</button>
+<dialog id="dlg"><form id="f">
+<div class="row"><div class="chips" id="types"></div><button type="button" id="close">Закрыть</button></div>
+<input id="sum" inputmode="decimal" placeholder="0 ₽" autocomplete="off" aria-label="Сумма">
+<div class="chips" id="chips"></div>
+<div class="row"><button type="button" data-ago="0">Сегодня</button><button type="button" data-ago="1">Вчера</button><input type="date" id="date" required></div>
+<input id="note" placeholder="Комментарий" aria-label="Комментарий">
+<button class="primary">Сохранить</button><button type="button" id="del" class="out">Удалить запись</button>
+</form></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const CATS={out:['Продукты','Кафе','Транспорт','Жильё','Связь','Одежда','Здоровье','Развлечения','Учёба','Подписки','Другое'],in:['Зарплата','Стипендия','Подработка','Подарок','Другое']};
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const rub=k=>(k/100).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+let S={items:[],limits:{},backup:0},db,sel=iso(new Date()),month=sel.slice(0,7),type='out',cat,edit;
+function el(tag,text,cls,click){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;if(click){e.type='button';e.onclick=click}return e}
+function persist(){const t=db.transaction('s','readwrite');t.objectStore('s').put(S,'data');t.onerror=t.onabort=()=>alert('Не удалось сохранить!')}
+function render(){
+ const [y,m]=month.split('-').map(Number),mi=S.items.filter(i=>i.date.startsWith(month));
+ const total=(a,t)=>a.filter(i=>i.type===t).reduce((s,i)=>s+i.sum,0);
+ $('title').textContent=new Date(y,m-1).toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
+ const upto=S.items.filter(i=>i.date.slice(0,7)<=month);
+ $('bal').textContent=rub(total(upto,'in')-total(upto,'out'));
+ $('inc').textContent='Доход: '+rub(total(mi,'in'));$('exp').textContent='Расход: '+rub(total(mi,'out'));
+ const cal=$('cal');cal.replaceChildren(...'Пн Вт Ср Чт Пт Сб Вс'.split(' ').map(d=>el('span',d,'mut')));
+ for(let i=(new Date(y,m-1,1).getDay()+6)%7;i>0;i--)cal.append(el('span',''));
+ for(let d=1;d<=new Date(y,m,0).getDate();d++){
+  const date=month+'-'+String(d).padStart(2,'0'),spent=total(mi.filter(i=>i.date===date),'out');
+  const b=el('button',d,(date===sel?'sel ':'')+(date===iso(new Date())?'today':''),()=>{sel=date;render()});
+  b.append(el('small',spent?Math.round(spent/100):''));cal.append(b)}
+ $('dayT').textContent=new Date(sel+'T12:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+ const day=S.items.filter(i=>i.date===sel);
+ $('list').replaceChildren(...day.map(i=>{const b=el('button','','item row',()=>open(i));
+  b.append(el('span',i.cat+(i.note?', '+i.note:'')),el('b',(i.type==='in'?'+':'−')+rub(i.sum),i.type));return b}));
+ if(!day.length)$('list').append(el('p','Записей нет. Нажми «Добавить запись».','mut'));
+ const rows=CATS.out.map(c=>[c,total(mi.filter(i=>i.cat===c),'out')]).filter(r=>r[1]||S.limits[r[0]]).sort((a,b)=>b[1]-a[1]);
+ const all=total(mi,'out');
+ $('cats').replaceChildren(...rows.map(([c,v])=>{const l=S.limits[c],w=el('div',''),r=el('div','','row'),bar=el('div','','bar'),f=el('i','');
+  r.append(el('span',c),el('span',rub(v)+(l?' из '+rub(l):all?` (${Math.round(v/all*100)}%)`:''),l&&v>l?'out':''),el('button',l?'Лимит ✎':'Лимит','mut',()=>{
+   const x=prompt(`Лимит в месяц на «${c}», ₽ (0 — убрать)`,l?l/100:'');if(x===null)return;
+   const n=Math.round(parseFloat(x.replace(/\s/g,'').replace(',','.'))*100);if(!(n>=0))return;S.limits[c]=n;persist();render()}));
+  f.style.width=Math.min(100,v/(l||all)*100)+'%';if(l&&v>l)f.style.background='var(--neg)';bar.append(f);w.append(r,bar);return w}));
+ if(!rows.length)$('cats').append(el('p','Здесь появится разбивка трат по категориям.','mut'));
+ const age=Math.floor((Date.now()-S.backup)/864e5);
+ $('bk').textContent=!S.backup?'Копии ещё не было.':`Последняя копия: ${age} дн. назад.`+(age>=7?' Пора сохранить новую.':'');
+}
+function form(){
+ $('types').replaceChildren(...[['out','Расход'],['in','Доход']].map(([k,n])=>el('button',n,k===type?'on':'',()=>{type=k;cat=CATS[k][0];form()})));
+ $('chips').replaceChildren(...CATS[type].map(c=>el('button',c,c===cat?'on':'',()=>{cat=c;form()})));
+}
+function open(i){edit=i;type=i?i.type:'out';cat=i?i.cat:CATS.out[0];
+ $('sum').value=i?String(i.sum/100).replace('.',','):'';$('note').value=i?i.note:'';$('date').value=i?i.date:sel;
+ $('del').hidden=!i;form();$('dlg').showModal();if(!i)$('sum').focus()}
+$('add').onclick=()=>open();$('close').onclick=()=>$('dlg').close();
+document.querySelectorAll('[data-ago]').forEach(b=>b.onclick=()=>{const d=new Date();d.setDate(d.getDate()-b.dataset.ago);$('date').value=iso(d)});
+$('f').onsubmit=e=>{e.preventDefault();const sum=Math.round(parseFloat($('sum').value.replace(/\s/g,'').replace(',','.'))*100);
+ if(!(sum>0))return alert('Введи сумму больше нуля');
+ const item={id:edit?edit.id:Date.now(),type,cat,sum,date:$('date').value,note:$('note').value.trim()};
+ S.items=S.items.filter(i=>i.id!==item.id).concat(item);sel=item.date;month=sel.slice(0,7);persist();render();$('dlg').close()};
+$('del').onclick=()=>{if(!confirm('Удалить эту запись?'))return;S.items=S.items.filter(i=>i.id!==edit.id);persist();render();$('dlg').close()};
+const move=n=>{const [y,m]=month.split('-').map(Number);month=iso(new Date(y,m-1+n,1)).slice(0,7);sel=month+'-01';render()};
+$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
+$('save').onclick=async()=>{const now=Date.now(),file=new File([JSON.stringify({...S,backup:now})],`koshelek-${iso(new Date())}.json`,{type:'application/json'});
+ try{if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
+ else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}
+ S.backup=now;persist();render()}catch(e){}};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());
+ if(!Array.isArray(d.items)||!d.items.every(i=>typeof i.date==='string'&&Number.isFinite(i.sum)))throw 0;
+ if(confirm(`Заменить все записи на копию (${d.items.length} шт.)?`)){S={limits:{},backup:0,...d};persist();render()}}catch(x){alert('Это не файл копии')}e.target.value=''};
+const c=document.createElement('canvas');c.width=c.height=180;const g=c.getContext('2d');g.fillStyle='#0f6b52';g.fillRect(0,0,180,180);g.fillStyle='#fff';g.font='bold 110px sans-serif';g.textAlign='center';g.fillText('₽',90,128);$('ic').href=c.toDataURL();
+const r=indexedDB.open('money',1);
+r.onupgradeneeded=()=>r.result.createObjectStore('s');
+r.onerror=()=>alert('Не удалось открыть хранилище. Открой не в приватной вкладке.');
+r.onsuccess=()=>{db=r.result;const q=db.transaction('s').objectStore('s').get('data');q.onsuccess=()=>{if(q.result)S=q.result;render()}};
+navigator.storage?.persist?.();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
